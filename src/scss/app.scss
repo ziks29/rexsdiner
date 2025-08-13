@@ -14,7 +14,6 @@
 }
 
 .dark-theme {
-  --bg-color: #{$dark-bg};
   --surface-color: #{$dark-surface};
   --text-color: #{$dark-text};
   --text-secondary: #{$dark-text-secondary};
@@ -531,4 +530,13 @@ div {
       font-size: 18px;
     }
   }
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
 }

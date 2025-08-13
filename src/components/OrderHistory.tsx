@@ -1,11 +1,44 @@
 import React from "react";
-import { useSelector, useDispatch } from "react-redux";
-import { selectOrders } from "../redux/orders/selectors";
+import { useSelector } from "react-redux";
+import { selectOrders, selectOrdersLoading } from "../redux/orders/selectors";
+import { selectPizzaData } from "../redux/pizza/selectors";
 import { setOrderHistoryOpen, clearOrders } from "../redux/orders/slice";
+import { fetchOrders, markOrdersPaid } from "../redux/orders/asyncActions";
+import { useAppDispatch } from "../redux/store";
+import CustomConfirm from "./CustomConfirm";
+import { selectUser } from "../redux/user/selectors";
 
 const OrderHistory: React.FC = () => {
-  const dispatch = useDispatch();
+  const dispatch = useAppDispatch();
   const orders = useSelector(selectOrders);
+  const loading = useSelector(selectOrdersLoading);
+  const { items: menuItems } = useSelector(selectPizzaData);
+  const user = useSelector(selectUser);
+
+  // Fetch orders when modal opens (component mounts)
+  React.useEffect(() => {
+    if (user) {
+      dispatch(fetchOrders({ userId: user.id }));
+    }
+  }, [dispatch, user]);
+
+  const [hidePaid, setHidePaid] = React.useState(true);
+  // Filter orders to only those belonging to the current user/employee
+  const filteredOrders = React.useMemo(() => {
+    if (!user) return [];
+    let result = orders.filter(order => order.userId === user.id);
+    if (hidePaid) {
+      result = result.filter(order => !order.paid);
+    }
+    return result;
+  }, [orders, user, hidePaid]);
+  const [expandedComponents, setExpandedComponents] = React.useState<
+    string | null
+  >(null);
+  const [isConfirmVisible, setIsConfirmVisible] = React.useState(false);
+  const [selectMode, setSelectMode] = React.useState(false);
+  const [selectedOrders, setSelectedOrders] = React.useState<string[]>([]);
+  const [markingPaid, setMarkingPaid] = React.useState(false);
 
   React.useEffect(() => {
     const handleEscape = (e: KeyboardEvent) => {
@@ -23,13 +56,43 @@ const OrderHistory: React.FC = () => {
   };
 
   const handleClearOrders = () => {
-    if (
-      window.confirm(
-        "Вы уверены, что хотите удалить всю историю заказов? Это действие нельзя отменить."
-      )
-    ) {
-      dispatch(clearOrders());
-    }
+    setIsConfirmVisible(true);
+  };
+
+  const confirmClearOrders = () => {
+    dispatch(clearOrders());
+    setIsConfirmVisible(false);
+  };
+
+  const cancelClearOrders = () => {
+    setIsConfirmVisible(false);
+  };
+
+  const handleSelectOrder = (orderId: string) => {
+    setSelectedOrders((prev) =>
+      prev.includes(orderId)
+        ? prev.filter((id) => id !== orderId)
+        : [...prev, orderId]
+    );
+  };
+
+  const clearSelection = () => setSelectedOrders([]);
+
+  const selectedOrderObjs = React.useMemo(
+    () => filteredOrders.filter((order) => selectedOrders.includes(order.id)),
+    [filteredOrders, selectedOrders]
+  );
+  const selectedTotal = selectedOrderObjs.reduce((sum, o) => sum + o.totalPrice, 0);
+  const selectedThirty = Math.round(selectedTotal * 0.3 * 100) / 100;
+  const selectedSeventy = Math.round(selectedTotal * 0.7 * 100) / 100;
+
+  const handleConfirmPaid = async () => {
+    if (!user) return;
+    setMarkingPaid(true);
+    await dispatch(markOrdersPaid({ orderIds: selectedOrders, userId: user.id }) as any);
+    setMarkingPaid(false);
+    clearSelection();
+    setSelectMode(false);
   };
 
   const formatDate = (timestamp: string) => {
@@ -50,9 +113,9 @@ const OrderHistory: React.FC = () => {
   };
 
   const groupOrdersByDate = () => {
-    const grouped: { [key: string]: typeof orders } = {};
+    const grouped: { [key: string]: typeof filteredOrders } = {};
 
-    orders.forEach((order) => {
+    filteredOrders.forEach((order) => {
       const dateKey = formatDateOnly(order.timestamp);
       if (!grouped[dateKey]) {
         grouped[dateKey] = [];
@@ -63,22 +126,22 @@ const OrderHistory: React.FC = () => {
     return grouped;
   };
 
-  const calculateDayTotal = (dayOrders: typeof orders) => {
+  const calculateDayTotal = (dayOrders: typeof filteredOrders) => {
     const total = dayOrders.reduce((sum, order) => sum + order.totalPrice, 0);
     return Math.round(total * 100) / 100;
   };
 
-  const calculateDayThirtyPercent = (dayOrders: typeof orders) => {
+  const calculateDayThirtyPercent = (dayOrders: typeof filteredOrders) => {
     const total = calculateDayTotal(dayOrders);
     return Math.round(total * 0.3 * 100) / 100;
   };
 
-  const calculateDaySeventyPercent = (dayOrders: typeof orders) => {
+  const calculateDaySeventyPercent = (dayOrders: typeof filteredOrders) => {
     const total = calculateDayTotal(dayOrders);
     return Math.round(total * 0.7 * 100) / 100;
   };
 
-  const calculateDayCount = (dayOrders: typeof orders) => {
+  const calculateDayCount = (dayOrders: typeof filteredOrders) => {
     return dayOrders.reduce((sum, order) => sum + order.totalCount, 0);
   };
 
@@ -90,6 +153,15 @@ const OrderHistory: React.FC = () => {
     );
   });
 
+  // In render, show loading if loading is true
+  if (loading) {
+    return (
+      <div className="order-history-loading">
+        <h2>Загрузка заказов...</h2>
+      </div>
+    );
+  }
+
   return (
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
     <div className="order-history-overlay" onClick={handleClose}>
@@ -98,30 +170,45 @@ const OrderHistory: React.FC = () => {
         <div className="order-history-header">
           <h2 className="order-history-title">История заказов</h2>
           <div className="order-history-header-actions">
-            {orders.length > 0 && (
+            <button
+              className={`order-history-hide-paid order-history-select-mode${hidePaid ? ' active' : ''}`}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 8 }}
+              onClick={() => setHidePaid((prev) => !prev)}
+              title={hidePaid ? 'Показать все заказы' : 'Скрыть \"в кассе\"'}
+            >
+              {hidePaid ? (
+                // Eye closed SVG
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M17.94 17.94C16.13 19.25 14.13 20 12 20C7 20 2.73 16.11 1 12C1.73 10.19 2.91 8.6 4.44 7.35M9.53 9.53C10.07 9.19 10.78 9 12 9C14.21 9 16 10.79 16 13C16 14.22 15.81 14.93 15.47 15.47M9.53 9.53L15.47 15.47M9.53 9.53L8.47 8.47M15.47 15.47L16.53 16.53M2 2L22 22" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+                </svg>
+              ) : (
+                // Eye open SVG
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M1 12C2.73 16.11 7 20 12 20C17 20 21.27 16.11 23 12C21.27 7.89 17 4 12 4C7 4 2.73 7.89 1 12Z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+                  <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+                </svg>
+              )}
+            </button>
+            {filteredOrders.length > 0 && (
               <button
-                className="order-history-clear"
-                onClick={handleClearOrders}
-                title="Очистить всю историю"
+                className={`order-history-select-mode${selectMode ? ' active' : ''}`}
+                style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 8 }}
+                onClick={() => setSelectMode((prev) => !prev)}
+                title="Режим выбора"
               >
                 <svg
-                  width="20"
-                  height="20"
+                  width="24"
+                  height="24"
                   viewBox="0 0 24 24"
                   fill="none"
                   xmlns="http://www.w3.org/2000/svg"
                 >
-                  <path
-                    d="M3 6H5H21M8 6V4C8 3.44772 8.44772 3 9 3H15C15.5523 3 16 3.44772 16 4V6M19 6V20C19 20.5523 18.5523 21 18 21H6C5.44772 21 5 20.5523 5 20V6H19ZM10 11V17M14 11V17"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
+                  <rect x="4" y="4" width="16" height="16" rx="3" stroke="currentColor" strokeWidth="2"/>
+                  <polyline points="9 12 12 15 16 9" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="none"/>
                 </svg>
               </button>
             )}
-            <button className="order-history-close" onClick={handleClose}>
+            <button className="order-history-close" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 8 }} onClick={handleClose}>
               <svg
                 width="24"
                 height="24"
@@ -142,12 +229,12 @@ const OrderHistory: React.FC = () => {
         </div>
 
         <div className="order-history-content">
-          {orders.length === 0 ? (
+          {filteredOrders.length === 0 ? (
             <div className="order-history-empty">
-              <p>Заказы еще не были добавлены</p>
+              <p>Заказы еще не были добавлены или были скрыты</p>
             </div>
           ) : (
-            <div className="order-history-list">
+            <div className={`order-history-list${selectMode ? ' select-mode' : ''}`}>
               {sortedDates.map((date) => {
                 const dayOrders = groupedOrders[date];
                 const dayTotal = calculateDayTotal(dayOrders);
@@ -159,12 +246,18 @@ const OrderHistory: React.FC = () => {
                   <div key={date} className="order-day-group">
                     <div className="order-date-separator">
                       <div className="date-separator-info">
-                        <h3 className="date-separator-title">{date}</h3>
-                        <div className="date-separator-stats">
-                          <span className="date-total-count">
-                            {dayCount} позиций
-                          </span>
-                          <span className="date-total-price">{dayTotal} $</span>
+                        <div className="date-separator-top">
+                          <h3 className="date-separator-title">{date}</h3>
+                          <div className="date-separator-stats">
+                            <span className="date-total-count">
+                              {dayCount} позиций
+                            </span>
+                            <span className="date-total-price">
+                              {dayTotal} $
+                            </span>
+                          </div>
+                        </div>
+                        <div className="date-separator-mobile-copy">
                         </div>
                       </div>
                       <div className="date-separator-breakdown">
@@ -178,15 +271,23 @@ const OrderHistory: React.FC = () => {
                     </div>
 
                     {dayOrders.map((order) => (
-                      <div key={order.id} className="order-history-item">
+                      <div
+                        key={order.id}
+                        className={`order-history-item${selectMode && selectedOrders.includes(order.id) ? ' selected' : ''}${selectMode && order.paid ? ' not-selectable' : ''}`}
+                        style={selectMode
+                          ? order.paid
+                            ? { cursor: 'not-allowed', opacity: 0.6 }
+                            : { cursor: 'pointer', borderColor: selectedOrders.includes(order.id) ? 'var(--accent-color)' : undefined }
+                          : {}}
+                        onClick={selectMode && !order.paid ? () => handleSelectOrder(order.id) : undefined}
+                      >
                         <div className="order-item-header">
                           <div className="order-item-info">
-                            <span className="order-item-id">
-                              Заказ #{order.id}
-                            </span>
-                            <span className="order-item-date">
-                              {formatDate(order.timestamp)}
-                            </span>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                              <span className="order-item-id">Заказ #{order.id}</span>
+                              <span className={`order-paid-status ${order.paid ? 'paid' : 'unpaid'}`}>{order.paid ? 'В кассе' : 'Не в кассе'}</span>
+                            </div>
+                            <span className="order-item-date">{formatDate(order.timestamp)}</span>
                           </div>
                           <div className="order-item-total">
                             <span className="order-item-count">
@@ -198,15 +299,6 @@ const OrderHistory: React.FC = () => {
                           </div>
                         </div>
 
-                        <div className="order-item-breakdown">
-                          <span className="breakdown-item">
-                            30%: {order.thirtyPercent} $
-                          </span>
-                          <span className="breakdown-item">
-                            70%: {order.seventyPercent} $
-                          </span>
-                        </div>
-
                         <div className="order-item-products">
                           {order.items.map((item, index) => (
                             <div
@@ -214,7 +306,7 @@ const OrderHistory: React.FC = () => {
                               className="order-product"
                             >
                               <span className="order-product-name">
-                                {item.title}
+                                {menuItems.find(m => String(m.id) === item.id)?.name || item.title}
                               </span>
                               <div className="order-product-details">
                                 <span className="order-product-count">
@@ -227,6 +319,11 @@ const OrderHistory: React.FC = () => {
                             </div>
                           ))}
                         </div>
+                        {order.notes && order.notes.trim() && (
+                          <div className="order-notes-footer">
+                            <span className="order-notes-label">Заметка:</span> {order.notes}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -235,7 +332,28 @@ const OrderHistory: React.FC = () => {
             </div>
           )}
         </div>
+        {selectMode && selectedOrders.length > 0 && (
+          <div className="order-select-footer">
+            <div className="order-select-summary">
+              <span>Сумма: <b>{selectedTotal} $</b></span>
+              <div className="order-select-breakdown">
+                <span>30%: <b>{selectedThirty} $</b></span>
+                <span>70%: <b>{selectedSeventy} $</b></span>
+              </div>
+            </div>
+            <button className="order-select-confirm" onClick={handleConfirmPaid} disabled={markingPaid}>
+              {markingPaid ? "Сохраняем..." : "Положить в кассу"}
+            </button>
+          </div>
+        )}
       </div>
+
+      <CustomConfirm
+        message="Вы уверены, что хотите удалить всю историю заказов? Это действие нельзя отменить."
+        isVisible={isConfirmVisible}
+        onConfirm={confirmClearOrders}
+        onCancel={cancelClearOrders}
+      />
     </div>
   );
 };

@@ -2,14 +2,29 @@ import React from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useSelector } from "react-redux";
 
-import logoSvg from "../assets/img/rex-logo.png";
 import { Search } from "./";
+import BusinessSelector from "./BusinessSelector";
 import { selectCart } from "../redux/cart/selectors";
+import { selectUser } from "../redux/user/selectors";
+import { useBusiness } from "../contexts/BusinessContext";
+import { getBusinessLogo, getBusinessName } from "../utils/getBusinessLogo";
 
 export const Header: React.FC = () => {
   const { items, totalPrice } = useSelector(selectCart);
+  const user = useSelector(selectUser);
   const location = useLocation();
   const isMounted = React.useRef(false);
+  const { currentBusiness, businessOptions } = useBusiness();
+  
+  // Determine which business to use based on the page
+  const isEmployeePage = location.pathname.startsWith('/employee');
+  const businessToUse = isEmployeePage && user?.businessId ? user.businessId : currentBusiness;
+  
+  // Get business configuration
+  const businessConfig = getBusinessLogo(businessToUse);
+  
+  // Get business name with fallback
+  const businessName = getBusinessName(businessToUse, businessOptions);
 
   const totalCount = items.reduce(
     (sum: number, item: any) => sum + item.count,
@@ -29,19 +44,30 @@ export const Header: React.FC = () => {
       <div className="container">
         <Link to="/">
           <div className="header__logo">
-            <img width="150" src={logoSvg} alt="Pizza logo" />
+            {businessConfig.logo && (
+              <img width="150" src={businessConfig.logo} alt={businessConfig.alt} />
+            )}
             <div>
-              <h1>Rex's Diner</h1>
+              <h1>{businessName}</h1>
               {/* <p>самая вкусная пицца во вселенной</p> */}
             </div>
           </div>
         </Link>
-        {location.pathname !== "/cart" && location.pathname !== "/employee" && (
+        {location.pathname !== "/cart" && location.pathname !== "/employee" && location.pathname !== "/employee/profile" && (
           <Search />
         )}
         <div className="header__cart">
+          {/* Business Selector - only show on main pages (not employee pages) */}
           {location.pathname !== "/cart" &&
-            location.pathname !== "/employee" && (
+            location.pathname !== "/employee" && 
+            location.pathname !== "/employee/profile" && (
+              <div className="header__business-selector">
+                <BusinessSelector />
+              </div>
+            )}
+          {location.pathname !== "/cart" &&
+            location.pathname !== "/employee" && 
+            location.pathname !== "/employee/profile" && (
               <Link to="/cart" className="button button--cart">
                 <span>{totalPrice} $</span>
                 <div className="button__delimiter"></div>

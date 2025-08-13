@@ -2,39 +2,13 @@ import { createAsyncThunk } from "@reduxjs/toolkit";
 import axios from "axios";
 import { Pizza, MenuItem, SearchPizzaParams } from "./types";
 import { pickBy, identity } from "lodash";
-import menuData from "../../data/menu.json";
-
-// Async action for fetching from API (keep for backward compatibility)
-export const fetchPizzas = createAsyncThunk<Pizza[], SearchPizzaParams>(
-  "pizza/fetchPizzasStatus",
-  async (params) => {
-    const { sortBy, order, category, search, currentPage } = params;
-    console.log(params, 4444);
-    const { data } = await axios.get<Pizza[]>(
-      `https://68659f9b89803950dbafe521.mockapi.io/api/v1/items`,
-      {
-        params: pickBy(
-          {
-            page: currentPage,
-            limit: 100,
-            category,
-            sortBy,
-            order,
-            search,
-          },
-          identity
-        ),
-      }
-    );
-
-    return data;
-  }
-);
+import { API_BASE_URL, DEFAULT_BUSINESS_ID } from "../../config";
 
 // Helper function to convert MenuItem to Pizza format for compatibility
 export const convertMenuItemToPizza = (menuItem: MenuItem): Pizza => ({
   id: menuItem.id.toString(),
   title: menuItem.name,
+  name: menuItem.name, // Add the name property
   price: menuItem.price,
   imageUrl:
     "https://via.placeholder.com/300x300.png?text=" +
@@ -43,18 +17,29 @@ export const convertMenuItemToPizza = (menuItem: MenuItem): Pizza => ({
   types: [0, 1], // Default types
   rating: 4.5, // Default rating
   comboComponents: menuItem.comboComponents,
+  categorie: menuItem.categorie, // Add the categorie property
+  components: menuItem.components, // Add the components property
 });
 
-// New async action for loading menu items from local JSON (returns MenuItem[])
-export const fetchMenuItems = createAsyncThunk<MenuItem[], SearchPizzaParams>(
-  "menu/fetchMenuItemsStatus",
-  async (params) => {
-    const { sortBy, order, category, search } = params;
+// New async action for loading menu items from backend API
+export const fetchMenuItemsFromAPI = createAsyncThunk<
+  MenuItem[],
+  SearchPizzaParams
+>("menu/fetchMenuItemsFromAPIStatus", async (params) => {
+  const { sortBy, order, category, search, businessId } = params;
 
-    // Simulate async behavior
-    await new Promise((resolve) => setTimeout(resolve, 100));
+  try {
+    // Get current business from localStorage or use default
+    const currentBusiness = businessId || localStorage.getItem("currentBusiness") || DEFAULT_BUSINESS_ID;
+    
+    // Fetch from backend API with business parameter
+    const { data } = await axios.get<{
+      status: string;
+      message: string;
+      data: MenuItem[];
+    }>(`${API_BASE_URL}/menu?business=${currentBusiness}`);
 
-    let filteredData = [...menuData] as MenuItem[];
+    let filteredData = [...data.data];
 
     // Apply category filter
     if (category) {
@@ -93,20 +78,23 @@ export const fetchMenuItems = createAsyncThunk<MenuItem[], SearchPizzaParams>(
     });
 
     return filteredData;
+  } catch (error) {
+    console.error("Error fetching menu from API:", error);
+    throw error;
   }
-);
+});
 
-// New async action for loading from local JSON (returns Pizza[] for compatibility)
-export const fetchPizzasFromJSON = createAsyncThunk<Pizza[], SearchPizzaParams>(
-  "pizza/fetchPizzasFromJSONStatus",
+// New async action for loading from backend API (returns Pizza[] for compatibility)
+export const fetchPizzasFromAPI = createAsyncThunk<Pizza[], SearchPizzaParams>(
+  "pizza/fetchPizzasFromAPIStatus",
   async (params, { dispatch }) => {
-    // Use the fetchMenuItems thunk and convert the result
-    const menuItemsResult = await dispatch(fetchMenuItems(params));
+    // Use the fetchMenuItemsFromAPI thunk and convert the result
+    const menuItemsResult = await dispatch(fetchMenuItemsFromAPI(params));
 
-    if (fetchMenuItems.fulfilled.match(menuItemsResult)) {
+    if (fetchMenuItemsFromAPI.fulfilled.match(menuItemsResult)) {
       return menuItemsResult.payload.map(convertMenuItemToPizza);
     }
 
-    throw new Error("Failed to fetch menu items");
+    throw new Error("Failed to fetch menu items from API");
   }
 );
